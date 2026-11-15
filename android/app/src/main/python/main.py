@@ -5,8 +5,9 @@ import urllib.request
 # User-Agent de navegador movil: Instagram responde distinto segun el cliente
 # y el embed publico necesita uno de navegador.
 MOBILE_UA = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) "
+    "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 "
+    "Mobile/15E148 Safari/604.1"
 )
 
 
@@ -28,6 +29,15 @@ def _unescape(value: str) -> str:
     return value.replace("\\/", "/").replace("&amp;", "&")
 
 
+def _normalize_embedded_html(html: str) -> str:
+    """Deshace el escapado doble del JSON incrustado en el embed.
+
+    Instagram mete el JSON dentro de un script como texto escapado:
+    \\"video_url\\" y https:\\\\/\\\\/... Hay que normalizarlo antes de buscar.
+    """
+    return re.sub(r'\\+/', "/", re.sub(r'\\+"', '"', html))
+
+
 def extract_media_url_from_embed(html: str) -> str:
     """Saca la URL directa del archivo multimedia del HTML del embed.
 
@@ -36,6 +46,8 @@ def extract_media_url_from_embed(html: str) -> str:
     """
     if not html:
         return ""
+
+    html = _normalize_embedded_html(html)
 
     # 1) video: meta og:video o "video_url" en el JSON incrustado.
     for pattern in (
@@ -47,6 +59,11 @@ def extract_media_url_from_embed(html: str) -> str:
             url = _unescape(match.group(1))
             if url.startswith("http"):
                 return url
+
+    # Un video bloqueado (copyright o pais) marca is_video=true pero no
+    # expone video_url. Devolver la portada haria descargar una imagen falsa.
+    if re.search(r'"is_video"\s*:\s*true', html) or "GraphVideo" in html:
+        return ""
 
     # 2) imagen: meta og:image o el <img> del embed.
     for pattern in (

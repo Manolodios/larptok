@@ -50,6 +50,49 @@ class TestInstagramEmbedExtractor(unittest.TestCase):
                         "Debe extraer la URL de video del CDN, devolvio: %r" % url)
         self.assertTrue(url.endswith(".mp4"), "La URL debe ser un video .mp4")
 
+    def test_extracts_escaped_video_url_instead_of_poster(self):
+        # El embed real anida el JSON como texto: las comillas y las barras
+        # llegan escapadas (\"video_url\" y \\\/). Antes se devolvia el poster.
+        html = (
+            '<html><head>'
+            '<meta property="og:image" content="https://scontent.cdninstagram.com'
+            '/v/t51.71878-15/poster.jpg">'
+            '</head><body><script>'
+            r'window.__additionalData = {\"video_url\":\"https:\\/\\/'
+            r'scontent.cdninstagram.com\\/v\\/t50.28853-16\\/video789.mp4\"};'
+            '</script></body></html>'
+        )
+        url = self.main["extract_media_url_from_embed"](html)
+        self.assertEqual(
+            "https://scontent.cdninstagram.com/v/t50.28853-16/video789.mp4",
+            url,
+            "El video escapado debe ganar al poster, devolvio: %r" % url,
+        )
+
+    def test_does_not_return_poster_for_blocked_video(self):
+        # Video con copyright/pais bloqueado: el embed marca is_video=true
+        # pero no expone video_url. La portada no es el archivo pedido.
+        html = (
+            '<html><head>'
+            '<meta property="og:image" content="https://scontent.cdninstagram.com'
+            '/v/t51.71878-15/poster.jpg">'
+            '</head><body><video></video><script>'
+            r'var d = {\"is_video\":true};'
+            '</script></body></html>'
+        )
+        self.assertEqual(
+            "",
+            self.main["extract_media_url_from_embed"](html),
+            "No hay que descargar la portada de un video bloqueado",
+        )
+
+    def test_embed_uses_a_mobile_user_agent(self):
+        ua = self.main["MOBILE_UA"]
+        self.assertIn("iPhone", ua,
+                      "Instagram sirve el HTML con video solo a un cliente movil")
+        self.assertIn("Mobile", ua,
+                      "Falta un User-Agent de navegador movil")
+
     def test_returns_empty_string_when_no_media(self):
         self.assertEqual("", self.main["extract_media_url_from_embed"]("<html></html>"))
         self.assertEqual("", self.main["extract_media_url_from_embed"](""))

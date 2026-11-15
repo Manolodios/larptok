@@ -57,6 +57,8 @@ public class MainActivity extends AppCompatActivity {
     private static final java.util.regex.Pattern INSTAGRAM_POST_PATTERN =
             java.util.regex.Pattern.compile(
                     "instagram\\.com/(?:p|reel|tv)/([A-Za-z0-9_-]+)");
+    private static final java.util.regex.Pattern INSTAGRAM_STORIES_PATTERN =
+            java.util.regex.Pattern.compile("instagram\\.com/stories/");
     private static final String PREFS_NAME = "larptok_prefs";
     private static final String PREF_AVATAR_URI = "avatar_uri";
     private static final String PREF_COOKIES_URI = "cookies_uri";
@@ -84,6 +86,7 @@ public class MainActivity extends AppCompatActivity {
     private boolean historyPending = false;
     private boolean pageLoadFailed = false;
     private boolean awaitingEmbedCapture = false;
+    private boolean networkCaptureEnabled = false;
     private boolean embedCaptureScheduled = false;
     private int embedCaptureAttempts = 0;
 
@@ -321,7 +324,8 @@ public class MainActivity extends AppCompatActivity {
                             || host.contains("instagram")
                             || host.contains("tiktok")
                             || host.contains("facebook");
-                    if (isResourceHost && isMediaUrl(url) && !isLikelyThumbnail(url)) {
+                    if (networkCaptureEnabled && isResourceHost
+                            && isVideoUrl(url) && !isLikelyThumbnail(url)) {
                         view.post(() -> startDownload(url, null, null, null));
                     }
                 }
@@ -338,8 +342,13 @@ public class MainActivity extends AppCompatActivity {
                 tvEstado.setText("Estado: URL no válida (se requiere instagram.com, tiktok.com, facebook.com, fb.watch, x.com o twitter.com)");
                 return;
             }
+            if (isInstagramStoriesUrl(url) && getCookiesLocalPath().isEmpty()) {
+                tvEstado.setText(R.string.stories_require_cookies);
+                return;
+            }
             hideKeyboard();
             pageLoadFailed = false;
+            networkCaptureEnabled = true;
             tvEstado.setText("Estado: buscando archivo...");
             btnProcesar.setEnabled(false);
 
@@ -453,6 +462,15 @@ public class MainActivity extends AppCompatActivity {
                 || lower.contains(".webp");
     }
 
+    /**
+     * La captura pasiva solo acepta videos: las imagenes del CDN incluyen
+     * avatares, sprites y posters que no son el archivo pedido.
+     */
+    private boolean isVideoUrl(String url) {
+        String lower = url.toLowerCase(Locale.ROOT);
+        return lower.contains(".mp4");
+    }
+
     /** Descarta fotos de perfil y miniaturas que no son el archivo pedido. */
     private boolean isLikelyThumbnail(String url) {
         String lower = url.toLowerCase(Locale.ROOT);
@@ -460,6 +478,11 @@ public class MainActivity extends AppCompatActivity {
                 || lower.contains("s150x150")
                 || lower.contains("s320x320")
                 || lower.contains("/s100x100/");
+    }
+
+    /** Historias y destacados no tienen embed publico: exigen sesion. */
+    private boolean isInstagramStoriesUrl(String url) {
+        return url != null && INSTAGRAM_STORIES_PATTERN.matcher(url).find();
     }
 
     /**
@@ -681,6 +704,10 @@ public class MainActivity extends AppCompatActivity {
 
         try {
             dm.enqueue(request);
+            // Una sola descarga pasiva por procesamiento: evita que la
+            // captura de red y el DOM bajen el mismo video dos veces.
+            networkCaptureEnabled = false;
+            awaitingEmbedCapture = false;
             lastDownloadUrl = url;
             lastDownloadAt = now;
             downloadsCount++;
