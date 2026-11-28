@@ -80,6 +80,72 @@ def extract_media_url_from_embed(html: str) -> str:
     return ""
 
 
+def _decode_embedded_url(value: str) -> str:
+    """Limpia escapes que Instagram deja dentro de las URLs del embed."""
+    decoded = _unescape(value)
+    return decoded.replace("\\u0025", "%").replace("&#92;u0025", "%").replace("&#37;", "%")
+
+
+def _is_image_url(url: str) -> bool:
+    lower = url.lower()
+    return any(ext in lower for ext in (".jpg", ".jpeg", ".png", ".webp"))
+
+
+def _image_dedup_key(url: str) -> str:
+    return url.split("?", 1)[0].split("#", 1)[0].lower()
+
+
+def extract_image_media_urls(html: str) -> list:
+    """Devuelve todas las URLs de imagen publicas que expone el embed.
+
+    Un post simple devuelve una foto. Un carrusel devuelve cada foto de
+    edge_sidecar_to_children, sin repetir la portada ni bajar videos.
+    """
+    if not html:
+        return []
+
+    html = _normalize_embedded_html(html)
+    sidecar_key = '"edge_sidecar_to_children"'
+
+    if sidecar_key in html:
+        part = html.split(sidecar_key, 1)[1]
+        nodes = list(re.finditer(r'"node"\s*:\s*{', part))
+        urls = []
+        seen = set()
+        for index, node in enumerate(nodes):
+            chunk_end = nodes[index + 1].start() if index + 1 < len(nodes) else len(part)
+            chunk = part[node.end():chunk_end]
+            if re.search(r'"is_video"\s*:\s*true', chunk):
+                continue
+            match = re.search(r'"display_url"\s*:\s*"([^"]+)"', chunk)
+            if not match:
+                continue
+            url = _decode_embedded_url(match.group(1))
+            if not url.startswith("http") or not _is_image_url(url):
+                continue
+            key = _image_dedup_key(url)
+            if key in seen:
+                continue
+            seen.add(key)
+            urls.append(url)
+        return urls
+
+    if re.search(r'"is_video"\s*:\s*true', html) or "GraphVideo" in html:
+        return []
+
+    for pattern in (
+        r'<meta[^>]+property="og:image"[^>]+content="([^"]+)"',
+        r'<img[^>]+class="[^"]*EmbeddedMedia[^"]*"[^>]+src="([^"]+)"',
+        r'<img[^>]+src="(https://[^"]*cdninstagram\.com[^"]+)"',
+    ):
+        match = re.search(pattern, html)
+        if match:
+            url = _decode_embedded_url(match.group(1))
+            if url.startswith("http") and _is_image_url(url):
+                return [url]
+    return []
+
+
 def fetch_embed_html(url: str) -> str:
     """Descarga el HTML del embed publico. Devuelve '' si falla."""
     if not url:
@@ -187,3 +253,17 @@ def get_media_url(link: str, cookie_path: str = "") -> str:
         return best
 
     return ""
+
+
+def get_image_media_urls(link: str) -> list:
+    """Devuelve las URLs de imagenes publicas de un post de Instagram.
+
+    Solo usa el embed publico: si el link no es un post devuelve [] y no
+    recurre a yt-dlp, porque aca se piden fotos, no videos.
+    """
+    if not link:
+        return []
+    embed_url = build_embed_url(link)
+    if not embed_url:
+        return []
+    return extract_image_media_urls(fetch_embed_html(embed_url))

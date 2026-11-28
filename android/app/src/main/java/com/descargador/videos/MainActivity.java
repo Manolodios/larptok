@@ -14,6 +14,9 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
+import android.view.LayoutInflater;
+import android.view.ViewGroup;
+import android.widget.CheckBox;
 import android.webkit.CookieManager;
 import android.webkit.URLUtil;
 import android.webkit.WebResourceError;
@@ -34,9 +37,14 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.chaquo.python.Python;
 import com.chaquo.python.PyObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 public class MainActivity extends AppCompatActivity {
@@ -98,6 +106,14 @@ public class MainActivity extends AppCompatActivity {
     private String pendingDownloadMimeType;
     private String pendingDownloadUserAgent;
 
+private View imagePickerOverlay;
+private LinearLayout imagePickerTrack;
+private Button imagePickerCancel;
+private Button imagePickerDownload;
+private final List<String> imagePickerUrls = new ArrayList<>();
+private final List<Boolean> imagePickerSelected = new ArrayList<>();
+private final List<ImageView> imagePickerViews = new ArrayList<>();
+
     private View avatarContainer;
     private ImageView imgAvatar;
     private ImageView icAvatarPlaceholder;
@@ -121,6 +137,12 @@ public class MainActivity extends AppCompatActivity {
         webView = findViewById(R.id.webView);
         tvEstado = findViewById(R.id.tvEstado);
         tvDownloadsSummary = findViewById(R.id.tvDownloadsSummary);
+        imagePickerOverlay = findViewById(R.id.imagePickerOverlay);
+        imagePickerTrack = findViewById(R.id.imagePickerTrack);
+        imagePickerCancel = findViewById(R.id.imagePickerCancel);
+        imagePickerDownload = findViewById(R.id.imagePickerDownload);
+        imagePickerCancel.setOnClickListener(v -> hideImagePicker());
+        imagePickerDownload.setOnClickListener(v -> downloadSelectedImages());
 
         tabs = new LinearLayout[]{
                 findViewById(R.id.tabHome),
@@ -354,6 +376,26 @@ public class MainActivity extends AppCompatActivity {
 
             // yt-dlp hace red y puede tardar: nunca en el hilo principal.
             new Thread(() -> {
+                List<String> imageUrls = getImageMediaUrls(url);
+                if (!imageUrls.isEmpty()) {
+                    runOnUiThread(() -> {
+                        btnProcesar.setEnabled(true);
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        networkCaptureEnabled = false;
+                        awaitingEmbedCapture = false;
+                        if (imageUrls.size() == 1) {
+                            startDownload(imageUrls.get(0), null, null, null);
+                            markHistoryPending();
+                            requestLegacyStoragePermission();
+                            return;
+                        }
+                        showImagePicker(imageUrls);
+                    });
+                    return;
+                }
+
                 String extracted = getBestQualityUrl(url);
                 runOnUiThread(() -> {
                     btnProcesar.setEnabled(true);
@@ -608,6 +650,184 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /** Ruta local del cookies.txt, o "" si no hay cookies configuradas. */
+    private List<String> getImageMediaUrls(String url) {
+        try {
+            Python py = Python.getInstance();
+            if (py == null) {
+                return new ArrayList<>();
+            }
+            PyObject module = py.getModule("main");
+            PyObject result = module.callAttr("get_image_media_urls", url);
+            if (result == null) {
+                return new ArrayList<>();
+            }
+            List<String> urls = new ArrayList<>();
+            for (PyObject item : result.asList()) {
+                if (item == null) {
+                    continue;
+                }
+                String value = item.toString().trim();
+                if (!value.isEmpty() && value.startsWith("http")) {
+                    urls.add(value);
+                }
+            }
+            return urls;
+        } catch (Throwable ignored) {
+            return new ArrayList<>();
+        }
+    }
+
+    /** Muestra el carrusel real y deja que el usuario elija que fotos bajar. */
+    private void showImagePicker(List<String> urls) {
+        hideKeyboard();
+        imagePickerUrls.clear();
+        imagePickerUrls.addAll(urls);
+        imagePickerSelected.clear();
+        imagePickerViews.clear();
+        imagePickerTrack.removeAllViews();
+
+        LayoutInflater inflater = LayoutInflater.from(this);
+        for (String url : imagePickerUrls) {
+            View item = inflater.inflate(R.layout.item_image_picker, imagePickerTrack, false);
+            ImageView thumb = item.findViewById(R.id.imagePickerThumb);
+            CheckBox check = item.findViewById(R.id.imagePickerCheck);
+            item.setOnClickListener(v -> {
+                int position = imagePickerViews.indexOf(thumb);
+                if (position < 0 || position >= imagePickerSelected.size()) {
+                    return;
+                }
+                boolean selected = !imagePickerSelected.get(position);
+                imagePickerSelected.set(position, selected);
+                check.setChecked(selected);
+                updateImagePickerSelection();
+            });
+
+            imagePickerSelected.add(true);
+            imagePickerViews.add(thumb);
+            imagePickerTrack.addView(item);
+        }
+
+        imagePickerOverlay.setVisibility(View.VISIBLE);
+        updateImagePickerSelection();
+        loadImagePickerThumbnails();
+        tvEstado.setText(R.string.image_picker_title);
+    }
+
+    private void updateImagePickerSelection() {
+        int selected = 0;
+        for (boolean value : imagePickerSelected) {
+            if (value) {
+                selected++;
+            }
+        }
+        imagePickerDownload.setEnabled(selected > 0);
+        imagePickerDownload.setText(
+                getString(R.string.image_picker_download) + " (" + selected + ")");
+        if (selected == 0) {
+            tvEstado.setText(R.string.image_picker_title);
+        } else {
+            tvEstado.setText(getString(R.string.image_picker_queued, selected));
+        }
+    }
+
+    private void loadImagePickerThumbnails() {
+        for (int index = 0; index < imagePickerViews.size(); index++) {
+            final ImageView thumb = imagePickerViews.get(index);
+            final String url = imagePickerUrls.get(index);
+            new Thread(() -> {
+                Bitmap bitmap = downloadThumbnail(url);
+                thumb.post(() -> {
+                    if (bitmap != null && imagePickerOverlay.getVisibility() == View.VISIBLE) {
+                        thumb.setImageBitmap(bitmap);
+                    }
+                });
+            }, "larptok-image-thumb").start();
+        }
+    }
+
+    private Bitmap downloadThumbnail(String urlString) {
+        HttpURLConnection connection = null;
+        try {
+            URL url = new URL(urlString);
+            connection = (HttpURLConnection) url.openConnection();
+            connection.setConnectTimeout(12000);
+            connection.setReadTimeout(12000);
+            connection.setInstanceFollowRedirects(true);
+            connection.setRequestProperty("User-Agent", MOBILE_USER_AGENT);
+
+            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+            try (InputStream input = connection.getInputStream()) {
+                byte[] chunk = new byte[8192];
+                int read;
+                while ((read = input.read(chunk)) != -1) {
+                    buffer.write(chunk, 0, read);
+                }
+            }
+            byte[] data = buffer.toByteArray();
+            if (data.length == 0) {
+                return null;
+            }
+
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                return null;
+            }
+
+            int sampleSize = 1;
+            int shortestSide = Math.min(bounds.outWidth, bounds.outHeight);
+            while (shortestSide / sampleSize > 320) {
+                sampleSize *= 2;
+            }
+
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inSampleSize = sampleSize;
+            return BitmapFactory.decodeByteArray(data, 0, data.length, options);
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    private void downloadSelectedImages() {
+        List<String> selected = new ArrayList<>();
+        for (int index = 0; index < imagePickerSelected.size()
+                && index < imagePickerUrls.size(); index++) {
+            if (imagePickerSelected.get(index)) {
+                selected.add(imagePickerUrls.get(index));
+            }
+        }
+
+        if (selected.isEmpty()) {
+            updateImagePickerSelection();
+            return;
+        }
+
+        for (String url : selected) {
+            startDownload(url, null, null, null);
+        }
+        markHistoryPending();
+        requestLegacyStoragePermission();
+        tvEstado.setText(getString(R.string.image_picker_queued, selected.size()));
+        hideImagePicker();
+    }
+
+    private void hideImagePicker() {
+        for (ImageView thumb : imagePickerViews) {
+            thumb.setImageDrawable(null);
+            thumb.setImageBitmap(null);
+        }
+        imagePickerTrack.removeAllViews();
+        imagePickerViews.clear();
+        imagePickerSelected.clear();
+        imagePickerUrls.clear();
+        imagePickerOverlay.setVisibility(View.GONE);
+    }
+
     private String getCookiesLocalPath() {
         File file = new File(getFilesDir(), COOKIES_FILE_NAME);
         if (cookiesUri != null && file.isFile() && file.length() > 0) {

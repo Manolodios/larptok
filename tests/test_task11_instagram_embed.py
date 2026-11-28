@@ -112,6 +112,22 @@ class TestInstagramEmbedExtractor(unittest.TestCase):
         self.assertLess(body.index("build_embed_url("), body.index("YoutubeDL("),
                         "El embed publico debe intentarse antes de yt-dlp")
 
+    def test_get_media_url_uses_embed_at_runtime(self):
+        # Regresion: el cuerpo de get_media_url quedo dentro de la funcion de
+        # imagenes y los videos devolvian None aunque el embed funcionara.
+        original = self.main["fetch_embed_html"]
+        self.main["fetch_embed_html"] = lambda url: EMBED_VIDEO_HTML
+        try:
+            url = self.main["get_media_url"](
+                "https://www.instagram.com/reel/ABC123/")
+        finally:
+            self.main["fetch_embed_html"] = original
+        self.assertEqual(
+            "https://scontent.cdninstagram.com/v/t50.28853-16/video456.mp4",
+            url,
+            "get_media_url debe devolver el video del embed, devolvio: %r" % url,
+        )
+
 
 class TestMediaHelpers(unittest.TestCase):
     """Verifica que las constantes y el flujo existen."""
