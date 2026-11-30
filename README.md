@@ -166,6 +166,11 @@ Para una versión de release:
 
 El archivo generado queda **sin firmar** en `android/app/build/outputs/apk/release/`. Firmalo con tu keystore antes de distribuirlo.
 
+> **El APK no se commitea.** La única vía de distribución es el asset `larptok-debug.apk`
+> del [release publicado](https://github.com/Manolodios/larptok/releases/tag/larptok-v2.0),
+> que es también el enlace de descarga de arriba. Guardar una copia dentro del repo
+> duplica ~34 MB y se desincroniza en cuanto se reconstruye.
+
 ---
 
 ## Tests
@@ -197,10 +202,10 @@ android/
 ├── gradle.properties
 ├── gradlew · gradlew.bat
 └── gradle/wrapper/
-releases/larptok-debug.apk                       # APK publicado, misma build que el release
 tests/                                           # pruebas estructurales (unittest)
 mockup/interface.html                            # mockup visual de la interfaz
 docs/larptok/                                    # banner y capturas del README
+docs/superpowers/                                # plan y diseño originales del proyecto
 ```
 
 ---

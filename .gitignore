@@ -7,3 +7,6 @@ build/
 
 __pycache__/
 *.pyc
+
+# El APK se distribuye como asset del release, no se commitea
+*.apk
