@@ -56,6 +56,7 @@ public class MainActivity extends AppCompatActivity {
     private static final int TAB_SETTINGS = 4;
 
     private static final int REQUEST_STORAGE = 1;
+    private static final int REQUEST_NOTIFICATIONS = 2;
     private static final long DUPLICATE_WINDOW_MS = 2000L;
     private static final int EMBED_CAPTURE_ATTEMPTS = 8;
     private static final long EMBED_CAPTURE_DELAY_MS = 1500L;
@@ -264,6 +265,8 @@ private final List<ImageView> imagePickerViews = new ArrayList<>();
         webView.getSettings().setUserAgentString(MOBILE_USER_AGENT);
         webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
         webView.setBackgroundColor(getColor(R.color.surface));
+
+        checkUpdatesOnOpen(getIntent());
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -983,6 +986,9 @@ private final List<ImageView> imagePickerViews = new ArrayList<>();
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_NOTIFICATIONS) {
+            return;
+        }
         if (requestCode != REQUEST_STORAGE) {
             return;
         }
@@ -1092,6 +1098,49 @@ private final List<ImageView> imagePickerViews = new ArrayList<>();
         icAvatarPlaceholder.setVisibility(View.VISIBLE);
         actionRemovePhoto.setVisibility(View.GONE);
         tvProfileHint.setText(R.string.profile_photo_hint);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        checkUpdatesOnOpen(intent);
+    }
+
+    private void checkUpdatesOnOpen(Intent intent) {
+        if (intent != null && "ACTION_DOWNLOAD".equals(intent.getAction())) {
+            String apkUrl = intent.getStringExtra("update_apk_url");
+            if (apkUrl != null && !apkUrl.isEmpty()) {
+                UpdateChecker.downloadUpdate(this, apkUrl);
+                return;
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(
+                    new String[]{android.Manifest.permission.POST_NOTIFICATIONS},
+                    REQUEST_NOTIFICATIONS);
+        }
+        UpdateChecker.checkForUpdate(this, new UpdateChecker.Callback() {
+            @Override
+            public void onUpdateFound(String tag, String apkUrl, long apkSize) {
+                runOnUiThread(() ->
+                        UpdateChecker.showUpdateNotification(
+                                MainActivity.this, tag, apkUrl));
+            }
+
+            @Override
+            public void onNoUpdate() {
+                // La version instalada es la mas reciente: no molestar.
+            }
+
+            @Override
+            public void onError(String message) {
+                // Sin conexion o API caida: el usuario no pierde nada,
+                // el chequeo se repite la proxima apertura.
+            }
+        });
     }
 
     @Override
