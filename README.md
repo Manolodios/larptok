@@ -7,7 +7,7 @@
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 8.0+" />
   <img src="https://img.shields.io/badge/minSdk-26-FF9F43?style=for-the-badge" alt="minSdk 26" />
   <img src="https://img.shields.io/badge/publicidad-0-FF4D6D?style=for-the-badge" alt="0 publicidad" />
-  <img src="https://img.shields.io/badge/tests-122%20OK-2EA043?style=for-the-badge" alt="122 tests OK" />
+  <img src="https://img.shields.io/badge/tests-139%20OK-2EA043?style=for-the-badge" alt="139 tests OK" />
   <img src="https://img.shields.io/badge/licencia-AGPL--3.0-663399?style=for-the-badge" alt="AGPL-3.0" />
 </p>
 
@@ -176,7 +176,7 @@ El proyecto usa pruebas estructurales en Python para verificar el layout, el man
 python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-**Estado actual:** 122 tests OK.
+**Estado actual:** 139 tests OK.
 
 ---
 
@@ -188,11 +188,16 @@ android/
 │   ├── java/com/descargador/videos/MainActivity.java # UI, WebView, descargas, permisos, avatar
 │   ├── python/main.py                           # extracción con yt-dlp y embed
 │   ├── res/layout/activity_main.xml             # cinco pestañas, paneles y badges
+│   ├── res/layout/item_image_picker.xml         # miniatura del selector de carrusel
 │   ├── res/values/                              # colores, strings y tema
 │   ├── res/drawable/                            # iconos y fondos
 │   └── AndroidManifest.xml
 ├── build.gradle
+├── settings.gradle
+├── gradle.properties
+├── gradlew · gradlew.bat
 └── gradle/wrapper/
+releases/larptok-debug.apk                       # APK publicado, misma build que el release
 tests/                                           # pruebas estructurales (unittest)
 mockup/interface.html                            # mockup visual de la interfaz
 docs/larptok/                                    # banner y capturas del README
