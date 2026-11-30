@@ -54,9 +54,14 @@ class TestSelfUpdate(unittest.TestCase):
 
     def test_update_checker_uses_public_github_api(self):
         self.assertIn(
-            "https://api.github.com/repos/Manolodios/larptok/releases/latest",
+            "https://api.github.com/repos/Manolodios/larptok/releases",
             self.updater,
             "El chequeo debe usar la API publica de releases de larptok",
+        )
+        self.assertIn(
+            "compareVersionTag",
+            self.updater,
+            "Debe elegir la mayor version por tag, no por fecha de creacion",
         )
 
     def test_update_checker_parses_tag_and_apk_url(self):

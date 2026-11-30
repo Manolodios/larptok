@@ -30,7 +30,7 @@ import java.net.URL;
 public class UpdateChecker {
 
     private static final String RELEASES_URL =
-            "https://api.github.com/repos/Manolodios/larptok/releases/latest";
+            "https://api.github.com/repos/Manolodios/larptok/releases?per_page=10";
     private static final String CHANNEL_ID = "larptok_updates";
     private static final int NOTIFICATION_ID = 42;
     private static final String UPDATES_DIR = "updates";
@@ -106,21 +106,56 @@ public class UpdateChecker {
                 builder.append(line);
             }
             reader.close();
-            JSONObject release = new JSONObject(builder.toString());
-            if (release.has("assets")) {
-                org.json.JSONArray assets = release.getJSONArray("assets");
+            // La API devuelve un array de releases; elegimos el de mayor
+            // version, porque /releases/latest solo mira la fecha de creacion
+            // y un tag recreado podria quedar por encima del mas nuevo.
+            org.json.JSONArray releases = new org.json.JSONArray(builder.toString());
+            JSONObject best = null;
+            for (int i = 0; i < releases.length(); i++) {
+                JSONObject candidate = releases.optJSONObject(i);
+                if (candidate == null) {
+                    continue;
+                }
+                String tag = candidate.optString("tag_name", "");
+                if (pickApkUrl(candidate).isEmpty()) {
+                    continue;
+                }
+                if (best == null || compareVersionTag(tag, best.optString("tag_name", "")) > 0) {
+                    best = candidate;
+                }
+            }
+            if (best == null) {
+                throw new IllegalStateException("sin releases con APK");
+            }
+            // Guardamos el tamano del APK para mostrarlo en la notificacion.
+            org.json.JSONArray assets = best.optJSONArray("assets");
+            if (assets != null) {
                 for (int i = 0; i < assets.length(); i++) {
-                    JSONObject asset = assets.getJSONObject(i);
-                    if (asset.optString("name", "").endsWith(".apk")) {
-                        release.put("apkSize", asset.optLong("size", 0L));
-                        return release;
+                    JSONObject asset = assets.optJSONObject(i);
+                    if (asset != null && asset.optString("name", "").endsWith(".apk")) {
+                        best.put("apkSize", asset.optLong("size", 0L));
+                        break;
                     }
                 }
             }
-            return release;
+            return best;
         } finally {
             connection.disconnect();
         }
+    }
+
+    /** Compara dos tags de version ("larptok-2.1" > "larptok-2.0"). */
+    static int compareVersionTag(String a, String b) {
+        int[] va = parseVersion(a);
+        int[] vb = parseVersion(b);
+        for (int i = 0; i < Math.max(va.length, vb.length); i++) {
+            int x = i < va.length ? va[i] : 0;
+            int y = i < vb.length ? vb[i] : 0;
+            if (x != y) {
+                return x > y ? 1 : -1;
+            }
+        }
+        return 0;
     }
 
     static String pickApkUrl(JSONObject release) {
