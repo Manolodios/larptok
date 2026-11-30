@@ -102,6 +102,20 @@ class TestSelfUpdate(unittest.TestCase):
         for token in ("PendingIntent", "ACTION_DOWNLOAD", "setContentIntent"):
             self.assertIn(token, self.updater, "La notificacion necesita accion, falta: %s" % token)
 
+    def test_update_notification_uses_silhouette_icon(self):
+        # El small icon debe ser una silueta transparente, no el launcher
+        # cuadrado, para que Android no pinte un bloque feo.
+        self.assertIn(
+            "ic_tab_downloads",
+            self.updater,
+            "El icono de la notificacion debe ser la silueta de descarga",
+        )
+        self.assertNotIn(
+            "setSmallIcon(R.drawable.ic_launcher)",
+            self.updater,
+            "El launcher cuadrado no debe usarse como small icon",
+        )
+
     def test_update_download_uses_downloadmanager_to_private_dir(self):
         for token in ("DownloadManager", "setDestinationInExternalFilesDir", '"updates"'):
             self.assertIn(

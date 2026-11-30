@@ -201,7 +201,7 @@ public class UpdateChecker {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         NotificationCompat.Builder builder =
                 new NotificationCompat.Builder(context, CHANNEL_ID)
-                        .setSmallIcon(R.drawable.ic_launcher)
+                        .setSmallIcon(R.drawable.ic_tab_downloads)
                         .setContentTitle(context.getString(R.string.update_available_title))
                         .setContentText(text)
                         .setContentIntent(pending)
