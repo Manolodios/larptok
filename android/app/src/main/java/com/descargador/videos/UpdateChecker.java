@@ -119,6 +119,11 @@ public class UpdateChecker {
                     continue;
                 }
                 String tag = candidate.optString("tag_name", "");
+                if (candidate.optBoolean("draft", false)
+                        || candidate.optBoolean("prerelease", false)
+                        || isTestTag(tag)) {
+                    continue;
+                }
                 if (pickApkUrl(candidate).isEmpty()) {
                     continue;
                 }
@@ -144,6 +149,17 @@ public class UpdateChecker {
         } finally {
             connection.disconnect();
         }
+    }
+
+    static boolean isTestTag(String tag) {
+        if (tag == null) {
+            return false;
+        }
+        String lower = tag.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("-test")
+                || lower.contains("-alpha")
+                || lower.contains("-beta")
+                || lower.contains("-rc");
     }
 
     /** Compara dos tags de version ("larptok-2.1" > "larptok-2.0"). */

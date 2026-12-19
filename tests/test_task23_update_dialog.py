@@ -59,6 +59,13 @@ class TestTask23UpdateDialog(unittest.TestCase):
         self.assertIn("R.id.actionCheckUpdates", activity)
         self.assertIn("R.id.tvUpdateStatus", activity)
 
+    def test_updater_ignores_test_and_prerelease_tags(self):
+        updater = read(UPDATER)
+        self.assertIn("isTestTag", updater)
+        self.assertIn('"-test"', updater)
+        self.assertIn('"prerelease"', updater)
+        self.assertIn('"draft"', updater)
+
 
 if __name__ == "__main__":
     unittest.main()
