@@ -45,13 +45,19 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.chaquo.python.Python;
 import com.chaquo.python.PyObject;
 
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
@@ -81,6 +87,8 @@ public class MainActivity extends AppCompatActivity {
     private static final String PREFS_NAME = "larptok_prefs";
     private static final String PREF_AVATAR_URI = "avatar_uri";
     private static final String PREF_COOKIES_URI = "cookies_uri";
+    private static final String PREF_HISTORY_JSON = "download_history_json";
+    private static final int MAX_HISTORY_ITEMS = 50;
     private static final String COOKIES_FILE_NAME = "instagram_cookies.txt";
     private static final String[] SUPPORTED_HOSTS = {
             "instagram.com", "tiktok.com", "facebook.com", "fb.watch",
@@ -98,6 +106,14 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvStatusAction;
     private TextView tvDownloadsSummary;
     private String detectedClipboardUrl;
+    private String currentSourceUrl;
+
+    private TextView tvHistoryCount;
+    private TextView actionClearHistory;
+    private View historyEmptyState;
+    private View historyScroll;
+    private LinearLayout historyList;
+    private JSONArray historyItems = new JSONArray();
 
     private LinearLayout[] tabs;
     private View[] contents;
@@ -164,6 +180,14 @@ private final List<CheckBox> imagePickerChecks = new ArrayList<>();
         tvEstado = findViewById(R.id.tvEstado);
         tvStatusAction = findViewById(R.id.tvStatusAction);
         tvDownloadsSummary = findViewById(R.id.tvDownloadsSummary);
+        tvHistoryCount = findViewById(R.id.tvHistoryCount);
+        actionClearHistory = findViewById(R.id.actionClearHistory);
+        historyEmptyState = findViewById(R.id.historyEmptyState);
+        historyScroll = findViewById(R.id.historyScroll);
+        historyList = findViewById(R.id.historyList);
+        actionClearHistory.setOnClickListener(v -> confirmClearHistory());
+        loadHistory();
+        renderHistory();
         imagePickerOverlay = findViewById(R.id.imagePickerOverlay);
         imagePickerTrack = findViewById(R.id.imagePickerTrack);
         imagePickerCancel = findViewById(R.id.imagePickerCancel);
@@ -467,6 +491,7 @@ private final List<CheckBox> imagePickerChecks = new ArrayList<>();
                 showStatusAction(R.string.action_go_settings, () -> selectTab(TAB_SETTINGS));
                 return;
             }
+            currentSourceUrl = url;
             hideKeyboard();
             pageLoadFailed = false;
             networkCaptureEnabled = true;
@@ -567,6 +592,173 @@ private final List<CheckBox> imagePickerChecks = new ArrayList<>();
     private void markHistoryPending() {
         historyPending = true;
         updateBadges();
+    }
+
+    private void loadHistory() {
+        String raw = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .getString(PREF_HISTORY_JSON, "[]");
+        try {
+            historyItems = new JSONArray(raw);
+        } catch (JSONException e) {
+            historyItems = new JSONArray();
+        }
+    }
+
+    private void saveHistory() {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putString(PREF_HISTORY_JSON, historyItems.toString())
+                .apply();
+    }
+
+    private void addHistoryEntry(String sourceUrl, String fileName) {
+        try {
+            JSONObject entry = new JSONObject();
+            entry.put("url", sourceUrl == null ? "" : sourceUrl);
+            entry.put("platform", detectPlatformLabel(sourceUrl));
+            entry.put("fileName", fileName == null ? "" : fileName);
+            entry.put("timestamp", System.currentTimeMillis());
+
+            JSONArray updated = new JSONArray();
+            updated.put(entry);
+            for (int i = 0; i < historyItems.length() && updated.length() < MAX_HISTORY_ITEMS; i++) {
+                JSONObject existing = historyItems.optJSONObject(i);
+                if (existing != null) {
+                    updated.put(existing);
+                }
+            }
+            historyItems = updated;
+            saveHistory();
+            renderHistory();
+        } catch (JSONException ignored) {
+            // No bloquear la descarga si falla el guardado del historial.
+        }
+    }
+
+    private void removeHistoryEntry(int index) {
+        JSONArray updated = new JSONArray();
+        for (int i = 0; i < historyItems.length(); i++) {
+            if (i != index) {
+                JSONObject existing = historyItems.optJSONObject(i);
+                if (existing != null) {
+                    updated.put(existing);
+                }
+            }
+        }
+        historyItems = updated;
+        saveHistory();
+        renderHistory();
+    }
+
+    private void confirmClearHistory() {
+        if (historyItems.length() == 0) {
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.history_clear_title)
+                .setMessage(R.string.history_clear_message)
+                .setPositiveButton(R.string.history_clear_confirm, (dialog, which) -> {
+                    historyItems = new JSONArray();
+                    saveHistory();
+                    renderHistory();
+                })
+                .setNegativeButton(R.string.history_cancel, null)
+                .show();
+    }
+
+    private String detectPlatformLabel(String url) {
+        if (url == null) {
+            return getString(R.string.history_platform_web);
+        }
+        String lower = url.toLowerCase(Locale.ROOT);
+        if (lower.contains("instagram.com") || lower.contains("cdninstagram.com")) {
+            return getString(R.string.platform_instagram);
+        }
+        if (lower.contains("tiktok.com") || lower.contains("tiktokcdn.com")
+                || lower.contains("tiktokv.com")) {
+            return getString(R.string.platform_tiktok);
+        }
+        if (lower.contains("facebook.com") || lower.contains("fb.watch")
+                || lower.contains("fbcdn.net")) {
+            return getString(R.string.platform_facebook);
+        }
+        if (lower.contains("x.com") || lower.contains("twitter.com")
+                || lower.contains("twimg.com")) {
+            return getString(R.string.platform_x);
+        }
+        return getString(R.string.history_platform_web);
+    }
+
+    private void renderHistory() {
+        if (historyList == null || historyEmptyState == null || historyScroll == null) {
+            return;
+        }
+        historyList.removeAllViews();
+        int count = historyItems.length();
+        boolean hasItems = count > 0;
+        historyEmptyState.setVisibility(hasItems ? View.GONE : View.VISIBLE);
+        historyScroll.setVisibility(hasItems ? View.VISIBLE : View.GONE);
+        actionClearHistory.setVisibility(hasItems ? View.VISIBLE : View.GONE);
+        tvHistoryCount.setVisibility(hasItems ? View.VISIBLE : View.GONE);
+        if (!hasItems) {
+            return;
+        }
+        tvHistoryCount.setText(getString(R.string.history_count, count));
+
+        LayoutInflater inflater = LayoutInflater.from(this);
+        SimpleDateFormat fmt = new SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault());
+        for (int i = 0; i < count; i++) {
+            JSONObject entry = historyItems.optJSONObject(i);
+            if (entry == null) {
+                continue;
+            }
+            final int index = i;
+            final String url = entry.optString("url", "");
+            final String platform = entry.optString("platform",
+                    getString(R.string.history_platform_web));
+            final String fileName = entry.optString("fileName", "");
+            final long timestamp = entry.optLong("timestamp", 0L);
+
+            View card = inflater.inflate(R.layout.item_history, historyList, false);
+            ((TextView) card.findViewById(R.id.historyItemPlatform)).setText(platform);
+            ((TextView) card.findViewById(R.id.historyItemDate)).setText(
+                    timestamp > 0 ? fmt.format(new Date(timestamp)) : "");
+            ((TextView) card.findViewById(R.id.historyItemUrl)).setText(url);
+            TextView tvFile = card.findViewById(R.id.historyItemFile);
+            if (fileName.isEmpty()) {
+                tvFile.setVisibility(View.GONE);
+            } else {
+                tvFile.setText(fileName);
+                tvFile.setVisibility(View.VISIBLE);
+            }
+
+            View.OnClickListener repeatAction = v -> {
+                if (url.isEmpty()) {
+                    return;
+                }
+                selectTab(TAB_HOME);
+                editUrl.setText(url);
+                editUrl.setSelection(url.length());
+                chipClipboard.setVisibility(View.GONE);
+                btnProcesar.performClick();
+            };
+            card.setOnClickListener(repeatAction);
+            card.findViewById(R.id.historyItemRepeat).setOnClickListener(repeatAction);
+
+            card.findViewById(R.id.historyItemCopy).setOnClickListener(v -> {
+                ClipboardManager clipboard =
+                        (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (clipboard != null && !url.isEmpty()) {
+                    clipboard.setPrimaryClip(ClipData.newPlainText("larptok_url", url));
+                    Toast.makeText(this, R.string.history_copied, Toast.LENGTH_SHORT).show();
+                }
+            });
+
+            card.findViewById(R.id.historyItemDelete).setOnClickListener(
+                    v -> removeHistoryEntry(index));
+
+            historyList.addView(card);
+        }
     }
 
     private boolean isSupportedUrl(String url) {
@@ -1064,6 +1256,10 @@ private final List<CheckBox> imagePickerChecks = new ArrayList<>();
             lastDownloadUrl = url;
             lastDownloadAt = now;
             downloadsCount++;
+            addHistoryEntry(
+                    (currentSourceUrl != null && !currentSourceUrl.isEmpty())
+                            ? currentSourceUrl : url,
+                    fileName);
             updateBadges();
             markHistoryPending();
             setLoading(false);
