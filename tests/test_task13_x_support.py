@@ -81,13 +81,13 @@ class TestTask13XSupport(unittest.TestCase):
 
     def test_version_bumped_for_x_support(self):
         gradle = read("android/app/build.gradle")
-        self.assertIn("versionCode 5", gradle,
-                      "larptok 2.2 debe tener versionCode 5")
-        self.assertIn('versionName "2.2"', gradle,
-                      "La version debe llamarse 2.2")
+        self.assertIn("versionCode 6", gradle,
+                      "larptok 2.3 debe tener versionCode 6")
+        self.assertIn('versionName "2.3"', gradle,
+                      "La version debe llamarse 2.3")
         strings = read(STRINGS_PATH)
-        self.assertIn("Versión 2.2", strings,
-                      "Ajustes debe mostrar larptok 2.2")
+        self.assertIn("Versión 2.3", strings,
+                      "Ajustes debe mostrar larptok 2.3")
 
     def test_update_checker_uses_current_version(self):
         # El chequeo de actualizaciones compara contra el versionName actual,

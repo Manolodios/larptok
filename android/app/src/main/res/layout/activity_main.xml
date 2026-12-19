@@ -231,20 +231,32 @@
                     android:padding="24dp">
 
                     <FrameLayout
-                        android:layout_width="64dp"
-                        android:layout_height="64dp"
+                        android:id="@+id/homeCardBadge"
+                        android:layout_width="68dp"
+                        android:layout_height="68dp"
                         android:background="@drawable/bg_button">
 
                         <ImageView
+                            android:id="@+id/homeCardIcon"
                             android:layout_width="32dp"
                             android:layout_height="32dp"
                             android:layout_gravity="center"
                             android:contentDescription="@string/home_empty_title"
                             android:src="@drawable/ic_tab_downloads"
                             app:tint="#FFFFFFFF" />
+
+                        <ProgressBar
+                            android:id="@+id/homeCardSpinner"
+                            android:layout_width="34dp"
+                            android:layout_height="34dp"
+                            android:layout_gravity="center"
+                            android:indeterminate="true"
+                            android:indeterminateTint="#FFFFFFFF"
+                            android:visibility="gone" />
                     </FrameLayout>
 
                     <TextView
+                        android:id="@+id/homeCardTitle"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="16dp"
@@ -254,6 +266,7 @@
                         android:textStyle="bold" />
 
                     <TextView
+                        android:id="@+id/homeCardSubtitle"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
@@ -263,7 +276,64 @@
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
 
+                    <ProgressBar
+                        android:id="@+id/homeCardProgressBar"
+                        style="?android:attr/progressBarStyleHorizontal"
+                        android:layout_width="match_parent"
+                        android:layout_height="6dp"
+                        android:layout_marginStart="16dp"
+                        android:layout_marginTop="14dp"
+                        android:layout_marginEnd="16dp"
+                        android:max="100"
+                        android:progress="0"
+                        android:progressTint="@color/accent_2"
+                        android:visibility="gone" />
+
                     <LinearLayout
+                        android:id="@+id/homeCardActions"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:gravity="center"
+                        android:orientation="horizontal"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:id="@+id/homeCardActionHistory"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_chip"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:paddingStart="14dp"
+                            android:paddingTop="8dp"
+                            android:paddingEnd="14dp"
+                            android:paddingBottom="8dp"
+                            android:text="@string/home_card_action_history"
+                            android:textColor="@color/accent_2"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/homeCardActionNew"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:background="@drawable/bg_chip"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:paddingStart="14dp"
+                            android:paddingTop="8dp"
+                            android:paddingEnd="14dp"
+                            android:paddingBottom="8dp"
+                            android:text="@string/home_card_action_new"
+                            android:textColor="@color/text_primary"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/homeCardPlatforms"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="16dp"

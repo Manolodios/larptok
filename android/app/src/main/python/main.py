@@ -215,7 +215,13 @@ def get_media_url(link: str, cookie_path: str = "") -> str:
         "skip_download": True,
         "noplaylist": True,
         "socket_timeout": 15,
+        "http_headers": {
+            "User-Agent": MOBILE_UA,
+            "Accept-Language": "es-AR,es;q=0.9,en;q=0.8",
+        },
     }
+    if "tiktok.com" in link.lower():
+        opts["http_headers"]["Referer"] = "https://www.tiktok.com/"
 
     if cookie_path and os.path.isfile(cookie_path):
         opts["cookiefile"] = cookie_path

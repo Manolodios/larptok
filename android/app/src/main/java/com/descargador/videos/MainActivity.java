@@ -2,18 +2,23 @@ package com.descargador.videos;
 
 import android.Manifest;
 import android.app.DownloadManager;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.View;
@@ -102,11 +107,56 @@ public class MainActivity extends AppCompatActivity {
     private ProgressBar progressBar;
     private WebView webView;
     private View homeEmptyState;
+    private View homeCardBadge;
+    private ImageView homeCardIcon;
+    private ProgressBar homeCardSpinner;
+    private TextView homeCardTitle;
+    private TextView homeCardSubtitle;
+    private ProgressBar homeCardProgressBar;
+    private View homeCardActions;
+    private View homeCardPlatforms;
     private TextView tvEstado;
     private TextView tvStatusAction;
     private TextView tvDownloadsSummary;
     private String detectedClipboardUrl;
     private String currentSourceUrl;
+
+    private final Handler downloadHandler = new Handler(Looper.getMainLooper());
+    private long activeDownloadId = -1L;
+    private String activeDownloadFileName = "";
+    private boolean downloadReceiverRegistered = false;
+    private final BroadcastReceiver downloadReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (!DownloadManager.ACTION_DOWNLOAD_COMPLETE.equals(intent.getAction())) {
+                return;
+            }
+            long completedId = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L);
+            if (completedId != -1L && completedId == activeDownloadId) {
+                checkActiveDownloadStatus();
+            }
+        }
+    };
+    private final Runnable downloadProgressPoll = new Runnable() {
+        @Override
+        public void run() {
+            if (activeDownloadId == -1L || isFinishing() || isDestroyed()) {
+                return;
+            }
+            checkActiveDownloadStatus();
+            if (activeDownloadId != -1L) {
+                downloadHandler.postDelayed(this, 400L);
+            }
+        }
+    };
+
+    private enum CardState {
+        IDLE,
+        SEARCHING,
+        DOWNLOADING,
+        DONE,
+        ERROR
+    }
 
     private TextView tvHistoryCount;
     private TextView actionClearHistory;
@@ -177,6 +227,25 @@ private final List<CheckBox> imagePickerChecks = new ArrayList<>();
         progressBar = findViewById(R.id.progressBar);
         webView = findViewById(R.id.webView);
         homeEmptyState = findViewById(R.id.homeEmptyState);
+        homeCardBadge = findViewById(R.id.homeCardBadge);
+        homeCardIcon = findViewById(R.id.homeCardIcon);
+        homeCardSpinner = findViewById(R.id.homeCardSpinner);
+        homeCardTitle = findViewById(R.id.homeCardTitle);
+        homeCardSubtitle = findViewById(R.id.homeCardSubtitle);
+        homeCardProgressBar = findViewById(R.id.homeCardProgressBar);
+        homeCardActions = findViewById(R.id.homeCardActions);
+        homeCardPlatforms = findViewById(R.id.homeCardPlatforms);
+        findViewById(R.id.homeCardActionHistory).setOnClickListener(v -> selectTab(TAB_HISTORY));
+        findViewById(R.id.homeCardActionNew).setOnClickListener(v -> {
+            editUrl.setText("");
+            clearStatusAction();
+            setLoading(false);
+            tvEstado.setText(R.string.status_ready);
+            setHomeCardState(CardState.IDLE, null, -1);
+            checkClipboardSuggestion();
+        });
+        registerDownloadReceiver();
+        setHomeCardState(CardState.IDLE, null, -1);
         tvEstado = findViewById(R.id.tvEstado);
         tvStatusAction = findViewById(R.id.tvStatusAction);
         tvDownloadsSummary = findViewById(R.id.tvDownloadsSummary);
@@ -203,7 +272,7 @@ private final List<CheckBox> imagePickerChecks = new ArrayList<>();
                 clearStatusAction();
                 setLoading(false);
                 tvEstado.setText(R.string.status_ready);
-                homeEmptyState.setVisibility(View.VISIBLE);
+                setHomeCardState(CardState.IDLE, null, -1);
                 checkClipboardSuggestion();
             } else {
                 pasteFromClipboard();
@@ -496,6 +565,7 @@ private final List<CheckBox> imagePickerChecks = new ArrayList<>();
             pageLoadFailed = false;
             networkCaptureEnabled = true;
             setLoading(true);
+            setHomeCardState(CardState.SEARCHING, detectPlatformLabel(url), -1);
             tvEstado.setText(R.string.status_searching);
             btnProcesar.setEnabled(false);
 
@@ -1225,15 +1295,28 @@ private final List<CheckBox> imagePickerChecks = new ArrayList<>();
         if (mimeType != null && !mimeType.isEmpty()) {
             request.setMimeType(mimeType);
         }
-        if (userAgent != null && !userAgent.isEmpty()) {
-            request.addRequestHeader("User-Agent", userAgent);
-        }
+        String effectiveUserAgent = (userAgent != null && !userAgent.isEmpty())
+                ? userAgent
+                : MOBILE_USER_AGENT;
+        request.addRequestHeader("User-Agent", effectiveUserAgent);
         String cookie = CookieManager.getInstance().getCookie(url);
         if (cookie != null) {
             request.addRequestHeader("Cookie", cookie);
         }
         String referer = webView.getUrl();
-        if (referer != null) {
+        if (referer == null || referer.isEmpty()) {
+            String src = (currentSourceUrl != null ? currentSourceUrl : url).toLowerCase(Locale.ROOT);
+            if (src.contains("tiktok")) {
+                referer = "https://www.tiktok.com/";
+            } else if (src.contains("instagram")) {
+                referer = "https://www.instagram.com/";
+            } else if (src.contains("facebook") || src.contains("fb.watch")) {
+                referer = "https://www.facebook.com/";
+            } else if (src.contains("x.com") || src.contains("twitter.com")) {
+                referer = "https://x.com/";
+            }
+        }
+        if (referer != null && !referer.isEmpty()) {
             request.addRequestHeader("Referer", referer);
         }
         request.setTitle(fileName);
@@ -1248,7 +1331,7 @@ private final List<CheckBox> imagePickerChecks = new ArrayList<>();
         }
 
         try {
-            dm.enqueue(request);
+            long downloadId = dm.enqueue(request);
             // Una sola descarga pasiva por procesamiento: evita que la
             // captura de red y el DOM bajen el mismo video dos veces.
             networkCaptureEnabled = false;
@@ -1263,10 +1346,15 @@ private final List<CheckBox> imagePickerChecks = new ArrayList<>();
             updateBadges();
             markHistoryPending();
             setLoading(false);
+            activeDownloadId = downloadId;
+            activeDownloadFileName = fileName;
+            setHomeCardState(CardState.DOWNLOADING, fileName, 0);
+            startDownloadProgressPolling();
             tvEstado.setText(R.string.status_download_started);
             showStatusAction(R.string.action_view_downloads, () -> selectTab(TAB_DOWNLOADS));
             Toast.makeText(this, R.string.status_download_started, Toast.LENGTH_SHORT).show();
         } catch (SecurityException | IllegalArgumentException e) {
+            setHomeCardState(CardState.ERROR, e.getMessage(), -1);
             tvEstado.setText("Estado: no se pudo iniciar la descarga (" + e.getMessage() + ")");
         }
     }
@@ -1685,8 +1773,154 @@ private final List<CheckBox> imagePickerChecks = new ArrayList<>();
         }
     }
 
+    private void registerDownloadReceiver() {
+        if (downloadReceiverRegistered) {
+            return;
+        }
+        IntentFilter filter = new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);
+        registerReceiver(downloadReceiver, filter);
+        downloadReceiverRegistered = true;
+    }
+
+    private void startDownloadProgressPolling() {
+        downloadHandler.removeCallbacks(downloadProgressPoll);
+        downloadHandler.postDelayed(downloadProgressPoll, 350L);
+    }
+
+    private void stopDownloadProgressPolling() {
+        downloadHandler.removeCallbacks(downloadProgressPoll);
+    }
+
+    private void checkActiveDownloadStatus() {
+        if (activeDownloadId == -1L) {
+            return;
+        }
+        DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+        if (dm == null) {
+            return;
+        }
+        DownloadManager.Query query = new DownloadManager.Query().setFilterById(activeDownloadId);
+        try (Cursor cursor = dm.query(query)) {
+            if (cursor == null || !cursor.moveToFirst()) {
+                return;
+            }
+            int status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
+            if (status == DownloadManager.STATUS_SUCCESSFUL) {
+                String savedFile = activeDownloadFileName;
+                activeDownloadId = -1L;
+                stopDownloadProgressPolling();
+                setHomeCardState(CardState.DONE, savedFile, 100);
+                tvEstado.setText(R.string.home_card_done_title);
+                showStatusAction(R.string.home_card_action_history, () -> selectTab(TAB_HISTORY));
+            } else if (status == DownloadManager.STATUS_FAILED) {
+                activeDownloadId = -1L;
+                stopDownloadProgressPolling();
+                setHomeCardState(CardState.ERROR, null, -1);
+                tvEstado.setText(R.string.home_card_error_title);
+            } else if (status == DownloadManager.STATUS_RUNNING
+                    || status == DownloadManager.STATUS_PENDING) {
+                long downloaded = cursor.getLong(
+                        cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
+                long total = cursor.getLong(
+                        cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
+                int percent = total > 0 ? (int) Math.min(100L, (downloaded * 100L) / total) : -1;
+                setHomeCardState(CardState.DOWNLOADING, activeDownloadFileName, percent);
+            }
+        } catch (Exception ignored) {
+            // No interrumpir la UI si el sistema aún no publica columnas.
+        }
+    }
+
+    private void setHomeCardState(CardState state, String detail, int percent) {
+        if (homeEmptyState == null || homeCardTitle == null || homeCardSubtitle == null) {
+            return;
+        }
+        homeEmptyState.setVisibility(View.VISIBLE);
+        switch (state) {
+            case IDLE:
+                homeCardBadge.setBackgroundResource(R.drawable.bg_button);
+                homeCardIcon.setImageResource(R.drawable.ic_tab_downloads);
+                homeCardIcon.setVisibility(View.VISIBLE);
+                homeCardSpinner.setVisibility(View.GONE);
+                homeCardTitle.setText(R.string.home_empty_title);
+                homeCardSubtitle.setText(R.string.home_empty_subtitle);
+                homeCardProgressBar.setVisibility(View.GONE);
+                homeCardActions.setVisibility(View.GONE);
+                homeCardPlatforms.setVisibility(View.VISIBLE);
+                break;
+            case SEARCHING:
+                homeCardBadge.setBackgroundResource(R.drawable.bg_button);
+                homeCardIcon.setVisibility(View.GONE);
+                homeCardSpinner.setVisibility(View.VISIBLE);
+                homeCardTitle.setText(R.string.home_card_searching_title);
+                homeCardSubtitle.setText(getString(
+                        R.string.home_card_searching_subtitle,
+                        detail != null && !detail.isEmpty()
+                                ? detail : getString(R.string.history_platform_web)));
+                homeCardProgressBar.setVisibility(View.GONE);
+                homeCardActions.setVisibility(View.GONE);
+                homeCardPlatforms.setVisibility(View.GONE);
+                break;
+            case DOWNLOADING:
+                homeCardBadge.setBackgroundResource(R.drawable.bg_button);
+                homeCardIcon.setVisibility(View.GONE);
+                homeCardSpinner.setVisibility(View.VISIBLE);
+                if (percent > 0) {
+                    homeCardTitle.setText(getString(R.string.home_card_downloading_percent, percent));
+                    homeCardProgressBar.setIndeterminate(false);
+                    homeCardProgressBar.setProgress(percent);
+                } else {
+                    homeCardTitle.setText(R.string.home_card_downloading_title);
+                    homeCardProgressBar.setIndeterminate(true);
+                }
+                homeCardSubtitle.setText(R.string.home_card_downloading_subtitle);
+                homeCardProgressBar.setVisibility(View.VISIBLE);
+                homeCardActions.setVisibility(View.GONE);
+                homeCardPlatforms.setVisibility(View.GONE);
+                break;
+            case DONE:
+                homeCardBadge.setBackgroundResource(R.drawable.bg_status_done);
+                homeCardIcon.setImageResource(R.drawable.ic_check);
+                homeCardIcon.setVisibility(View.VISIBLE);
+                homeCardSpinner.setVisibility(View.GONE);
+                homeCardTitle.setText(R.string.home_card_done_title);
+                homeCardSubtitle.setText(detail != null && !detail.isEmpty()
+                        ? getString(R.string.home_card_done_subtitle, detail)
+                        : getString(R.string.home_card_done_generic));
+                homeCardProgressBar.setVisibility(View.GONE);
+                homeCardActions.setVisibility(View.VISIBLE);
+                homeCardPlatforms.setVisibility(View.GONE);
+                homeCardBadge.setScaleX(0.6f);
+                homeCardBadge.setScaleY(0.6f);
+                homeCardBadge.animate().scaleX(1f).scaleY(1f).setDuration(260L).start();
+                break;
+            case ERROR:
+                homeCardBadge.setBackgroundResource(R.drawable.bg_status_error);
+                homeCardIcon.setImageResource(R.drawable.ic_tab_downloads);
+                homeCardIcon.setVisibility(View.VISIBLE);
+                homeCardSpinner.setVisibility(View.GONE);
+                homeCardTitle.setText(R.string.home_card_error_title);
+                homeCardSubtitle.setText(detail != null && !detail.isEmpty()
+                        ? detail
+                        : getString(R.string.home_card_error_subtitle));
+                homeCardProgressBar.setVisibility(View.GONE);
+                homeCardActions.setVisibility(View.VISIBLE);
+                homeCardPlatforms.setVisibility(View.GONE);
+                break;
+        }
+    }
+
     @Override
     protected void onDestroy() {
+        stopDownloadProgressPolling();
+        if (downloadReceiverRegistered) {
+            try {
+                unregisterReceiver(downloadReceiver);
+            } catch (IllegalArgumentException ignored) {
+                // El receiver ya no estaba registrado.
+            }
+            downloadReceiverRegistered = false;
+        }
         webView.destroy();
         super.onDestroy();
     }

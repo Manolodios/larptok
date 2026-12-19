@@ -18,6 +18,18 @@
     <string name="action_view_downloads">Ver descargas</string>
     <string name="home_empty_title">Listo para descargar</string>
     <string name="home_empty_subtitle">Videos, reels, imágenes, historias y portadas.\nTambién podés usar Compartir → larptok.</string>
+    <string name="home_card_searching_title">Buscando archivo…</string>
+    <string name="home_card_searching_subtitle">Analizando el link de %1$s.</string>
+    <string name="home_card_downloading_title">Descargando…</string>
+    <string name="home_card_downloading_percent">Descargando… %1$d%%</string>
+    <string name="home_card_downloading_subtitle">Guardando el archivo en tu carpeta Descargas.</string>
+    <string name="home_card_done_title">¡Descarga completada!</string>
+    <string name="home_card_done_subtitle">Guardado en Descargas: %1$s</string>
+    <string name="home_card_done_generic">Ya podés verlo en tu carpeta Descargas.</string>
+    <string name="home_card_error_title">No se pudo descargar</string>
+    <string name="home_card_error_subtitle">Revisá tu conexión o probá con otro link.</string>
+    <string name="home_card_action_history">Ver historial</string>
+    <string name="home_card_action_new">Descargar otro</string>
     <string name="platform_instagram">Instagram</string>
     <string name="platform_tiktok">TikTok</string>
     <string name="platform_facebook">Facebook</string>
@@ -76,7 +88,7 @@
     <string name="cookies_error">No se pudo leer ese archivo. Probá con otro.</string>
     <string name="settings_zero_ads">0 publicidad</string>
     <string name="settings_zero_ads_sub">Sin anuncios, banners ni pop-ups. Nunca.</string>
-    <string name="settings_version">Versión 2.2 · larptok</string>
+    <string name="settings_version">Versión 2.3 · larptok</string>
     <string name="update_available_title">Actualización pendiente</string>
     <string name="update_available_text">larptok %1$s está disponible. Tocá para descargarla e instalarla.</string>
     <string name="update_dialog_title">Nueva versión disponible</string>
