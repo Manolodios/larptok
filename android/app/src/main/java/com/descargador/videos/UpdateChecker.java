@@ -29,6 +29,8 @@ import java.net.URL;
  */
 public class UpdateChecker {
 
+    public static final String RELEASES_PAGE_URL =
+            "https://github.com/Manolodios/larptok/releases";
     private static final String RELEASES_URL =
             "https://api.github.com/repos/Manolodios/larptok/releases?per_page=10";
     private static final String CHANNEL_ID = "larptok_updates";
@@ -259,6 +261,20 @@ public class UpdateChecker {
             if (manager != null) {
                 manager.createNotificationChannel(channel);
             }
+        }
+    }
+
+    /** Abre la pagina de releases de GitHub en el navegador. */
+    public static void openReleasesPage(Context context, String releaseUrl) {
+        String target = (releaseUrl != null && releaseUrl.startsWith("https://"))
+                ? releaseUrl
+                : RELEASES_PAGE_URL;
+        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(target));
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            context.startActivity(intent);
+        } catch (android.content.ActivityNotFoundException ignored) {
+            // No hay navegador disponible en el dispositivo.
         }
     }
 

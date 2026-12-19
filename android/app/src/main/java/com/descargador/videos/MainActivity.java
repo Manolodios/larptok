@@ -2,6 +2,8 @@ package com.descargador.videos;
 
 import android.Manifest;
 import android.app.DownloadManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -12,11 +14,16 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.view.LayoutInflater;
 import android.view.ViewGroup;
 import android.widget.CheckBox;
+import android.widget.ProgressBar;
+import android.widget.Toast;
 import android.webkit.CookieManager;
 import android.webkit.URLUtil;
 import android.webkit.WebResourceError;
@@ -32,6 +39,7 @@ import android.widget.TextView;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.chaquo.python.Python;
@@ -68,6 +76,8 @@ public class MainActivity extends AppCompatActivity {
                     "instagram\\.com/(?:p|reel|tv)/([A-Za-z0-9_-]+)");
     private static final java.util.regex.Pattern INSTAGRAM_STORIES_PATTERN =
             java.util.regex.Pattern.compile("instagram\\.com/stories/");
+    private static final java.util.regex.Pattern FIRST_URL_PATTERN =
+            java.util.regex.Pattern.compile("https?://[^\\s<>\"']+");
     private static final String PREFS_NAME = "larptok_prefs";
     private static final String PREF_AVATAR_URI = "avatar_uri";
     private static final String PREF_COOKIES_URI = "cookies_uri";
@@ -78,10 +88,16 @@ public class MainActivity extends AppCompatActivity {
     };
 
     private EditText editUrl;
+    private TextView btnPasteOrClear;
+    private TextView chipClipboard;
     private Button btnProcesar;
+    private ProgressBar progressBar;
     private WebView webView;
+    private View homeEmptyState;
     private TextView tvEstado;
+    private TextView tvStatusAction;
     private TextView tvDownloadsSummary;
+    private String detectedClipboardUrl;
 
     private LinearLayout[] tabs;
     private View[] contents;
@@ -93,6 +109,7 @@ public class MainActivity extends AppCompatActivity {
     private int currentTab = TAB_HOME;
     private int downloadsCount = 0;
     private boolean historyPending = false;
+    private boolean updateDialogShown = false;
     private boolean pageLoadFailed = false;
     private boolean awaitingEmbedCapture = false;
     private boolean networkCaptureEnabled = false;
@@ -111,9 +128,11 @@ private View imagePickerOverlay;
 private LinearLayout imagePickerTrack;
 private Button imagePickerCancel;
 private Button imagePickerDownload;
+private TextView imagePickerSelectAll;
 private final List<String> imagePickerUrls = new ArrayList<>();
 private final List<Boolean> imagePickerSelected = new ArrayList<>();
 private final List<ImageView> imagePickerViews = new ArrayList<>();
+private final List<CheckBox> imagePickerChecks = new ArrayList<>();
 
     private View avatarContainer;
     private ImageView imgAvatar;
@@ -125,6 +144,8 @@ private final List<ImageView> imagePickerViews = new ArrayList<>();
 
     private TextView tvCookiesHint;
     private TextView actionRemoveCookies;
+    private TextView actionCheckUpdates;
+    private TextView tvUpdateStatus;
     private ActivityResultLauncher<String[]> cookiePicker;
     private String cookiesUri;
 
@@ -134,16 +155,73 @@ private final List<ImageView> imagePickerViews = new ArrayList<>();
         setContentView(R.layout.activity_main);
 
         editUrl = findViewById(R.id.editUrl);
+        btnPasteOrClear = findViewById(R.id.btnPasteOrClear);
+        chipClipboard = findViewById(R.id.chipClipboard);
         btnProcesar = findViewById(R.id.btnProcesar);
+        progressBar = findViewById(R.id.progressBar);
         webView = findViewById(R.id.webView);
+        homeEmptyState = findViewById(R.id.homeEmptyState);
         tvEstado = findViewById(R.id.tvEstado);
+        tvStatusAction = findViewById(R.id.tvStatusAction);
         tvDownloadsSummary = findViewById(R.id.tvDownloadsSummary);
         imagePickerOverlay = findViewById(R.id.imagePickerOverlay);
         imagePickerTrack = findViewById(R.id.imagePickerTrack);
         imagePickerCancel = findViewById(R.id.imagePickerCancel);
         imagePickerDownload = findViewById(R.id.imagePickerDownload);
+        imagePickerSelectAll = findViewById(R.id.imagePickerSelectAll);
         imagePickerCancel.setOnClickListener(v -> hideImagePicker());
         imagePickerDownload.setOnClickListener(v -> downloadSelectedImages());
+        imagePickerSelectAll.setOnClickListener(v -> toggleSelectAllImages());
+
+        btnPasteOrClear.setOnClickListener(v -> {
+            if (editUrl.getText().length() > 0) {
+                editUrl.setText("");
+                clearStatusAction();
+                setLoading(false);
+                tvEstado.setText(R.string.status_ready);
+                homeEmptyState.setVisibility(View.VISIBLE);
+                checkClipboardSuggestion();
+            } else {
+                pasteFromClipboard();
+            }
+        });
+
+        chipClipboard.setOnClickListener(v -> {
+            if (detectedClipboardUrl != null && !detectedClipboardUrl.isEmpty()) {
+                editUrl.setText(detectedClipboardUrl);
+                editUrl.setSelection(detectedClipboardUrl.length());
+                chipClipboard.setVisibility(View.GONE);
+                clearStatusAction();
+            }
+        });
+
+        editUrl.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                updatePasteClearButton();
+                if (detectedClipboardUrl != null
+                        && s.toString().trim().equals(detectedClipboardUrl)) {
+                    chipClipboard.setVisibility(View.GONE);
+                }
+            }
+        });
+
+        editUrl.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
+                btnProcesar.performClick();
+                return true;
+            }
+            return false;
+        });
+        updatePasteClearButton();
 
         tabs = new LinearLayout[]{
                 findViewById(R.id.tabHome),
@@ -245,6 +323,10 @@ private final List<ImageView> imagePickerViews = new ArrayList<>();
         findViewById(R.id.actionPickCookies).setOnClickListener(pickCookies);
         actionRemoveCookies.setOnClickListener(v -> removeCookies());
 
+        actionCheckUpdates = findViewById(R.id.actionCheckUpdates);
+        tvUpdateStatus = findViewById(R.id.tvUpdateStatus);
+        actionCheckUpdates.setOnClickListener(v -> checkUpdatesManually());
+
         cookiesUri = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                 .getString(PREF_COOKIES_URI, null);
         if (cookiesUri != null) {
@@ -275,14 +357,17 @@ private final List<ImageView> imagePickerViews = new ArrayList<>();
                 if (!awaitingEmbedCapture || url == null || !url.contains("/embed/")) {
                     awaitingEmbedCapture = false;
                 }
-                tvEstado.setText("Estado: cargando...");
+                homeEmptyState.setVisibility(View.GONE);
+                setLoading(true);
+                tvEstado.setText(R.string.status_loading);
             }
 
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request.isForMainFrame()) {
                     pageLoadFailed = true;
-                    tvEstado.setText("Estado: Error al cargar (" + error.getDescription() + ")");
+                    setLoading(false);
+                    tvEstado.setText("Error al cargar (" + error.getDescription() + ")");
                 }
             }
 
@@ -291,13 +376,15 @@ private final List<ImageView> imagePickerViews = new ArrayList<>();
                                             WebResourceResponse errorResponse) {
                 if (request.isForMainFrame()) {
                     pageLoadFailed = true;
-                    tvEstado.setText("Estado: Error HTTP " + errorResponse.getStatusCode());
+                    setLoading(false);
+                    tvEstado.setText("Error HTTP " + errorResponse.getStatusCode());
                 }
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
                 if (!pageLoadFailed) {
+                    setLoading(awaitingEmbedCapture);
                     tvEstado.setText(awaitingEmbedCapture
                             ? R.string.status_embed_opening
                             : R.string.status_ready);
@@ -362,19 +449,29 @@ private final List<ImageView> imagePickerViews = new ArrayList<>();
                 startDownload(url, contentDisposition, mimeType, userAgent));
 
         btnProcesar.setOnClickListener(v -> {
-            String url = editUrl.getText().toString().trim();
+            clearStatusAction();
+            String rawInput = editUrl.getText().toString().trim();
+            String url = extractFirstUrl(rawInput);
+            if (!url.isEmpty() && !url.equals(rawInput)) {
+                editUrl.setText(url);
+                editUrl.setSelection(url.length());
+            }
             if (!isSupportedUrl(url)) {
-                tvEstado.setText("Estado: URL no válida (se requiere instagram.com, tiktok.com, facebook.com, fb.watch, x.com o twitter.com)");
+                setLoading(false);
+                tvEstado.setText("URL no válida: pegá un link de instagram.com, tiktok.com, facebook.com, fb.watch, x.com o twitter.com");
                 return;
             }
             if (isInstagramStoriesUrl(url) && getCookiesLocalPath().isEmpty()) {
+                setLoading(false);
                 tvEstado.setText(R.string.stories_require_cookies);
+                showStatusAction(R.string.action_go_settings, () -> selectTab(TAB_SETTINGS));
                 return;
             }
             hideKeyboard();
             pageLoadFailed = false;
             networkCaptureEnabled = true;
-            tvEstado.setText("Estado: buscando archivo...");
+            setLoading(true);
+            tvEstado.setText(R.string.status_searching);
             btnProcesar.setEnabled(false);
 
             // yt-dlp hace red y puede tardar: nunca en el hilo principal.
@@ -383,6 +480,7 @@ private final List<ImageView> imagePickerViews = new ArrayList<>();
                 if (!imageUrls.isEmpty()) {
                     runOnUiThread(() -> {
                         btnProcesar.setEnabled(true);
+                        setLoading(false);
                         if (isFinishing() || isDestroyed()) {
                             return;
                         }
@@ -407,6 +505,7 @@ private final List<ImageView> imagePickerViews = new ArrayList<>();
                     }
 
                     if (!extracted.isEmpty()) {
+                        setLoading(false);
                         startDownload(extracted, null, null, null);
                         markHistoryPending();
                         requestLegacyStoragePermission();
@@ -414,6 +513,7 @@ private final List<ImageView> imagePickerViews = new ArrayList<>();
                     }
 
                     String embedUrl = buildInstagramEmbedUrl(url);
+                    homeEmptyState.setVisibility(View.GONE);
                     if (!embedUrl.isEmpty()) {
                         // El embed publico se renderiza sin login y expone el
                         // archivo cuando el JavaScript termina de cargarlo.
@@ -422,7 +522,7 @@ private final List<ImageView> imagePickerViews = new ArrayList<>();
                         embedCaptureAttempts = 0;
                         webView.loadUrl(embedUrl);
                     } else {
-                        tvEstado.setText("Estado: cargando...");
+                        tvEstado.setText(R.string.status_loading);
                         webView.loadUrl(url);
                     }
                     markHistoryPending();
@@ -433,6 +533,7 @@ private final List<ImageView> imagePickerViews = new ArrayList<>();
 
         selectTab(TAB_HOME);
         updateBadges();
+        handleShareIntent(getIntent());
     }
 
     private void selectTab(int tab) {
@@ -566,6 +667,7 @@ private final List<ImageView> imagePickerViews = new ArrayList<>();
         }
         if (embedCaptureAttempts >= EMBED_CAPTURE_ATTEMPTS) {
             awaitingEmbedCapture = false;
+            setLoading(false);
             tvEstado.setText(R.string.status_embed_not_found);
             return;
         }
@@ -687,6 +789,7 @@ private final List<ImageView> imagePickerViews = new ArrayList<>();
         imagePickerUrls.addAll(urls);
         imagePickerSelected.clear();
         imagePickerViews.clear();
+        imagePickerChecks.clear();
         imagePickerTrack.removeAllViews();
 
         LayoutInflater inflater = LayoutInflater.from(this);
@@ -707,6 +810,7 @@ private final List<ImageView> imagePickerViews = new ArrayList<>();
 
             imagePickerSelected.add(true);
             imagePickerViews.add(thumb);
+            imagePickerChecks.add(check);
             imagePickerTrack.addView(item);
         }
 
@@ -726,11 +830,36 @@ private final List<ImageView> imagePickerViews = new ArrayList<>();
         imagePickerDownload.setEnabled(selected > 0);
         imagePickerDownload.setText(
                 getString(R.string.image_picker_download) + " (" + selected + ")");
+        if (imagePickerSelectAll != null) {
+            boolean allSelected = !imagePickerSelected.isEmpty()
+                    && selected == imagePickerSelected.size();
+            imagePickerSelectAll.setText(allSelected
+                    ? R.string.image_picker_select_none
+                    : R.string.image_picker_select_all);
+        }
         if (selected == 0) {
             tvEstado.setText(R.string.image_picker_title);
         } else {
             tvEstado.setText(getString(R.string.image_picker_queued, selected));
         }
+    }
+
+    private void toggleSelectAllImages() {
+        boolean allSelected = true;
+        for (boolean value : imagePickerSelected) {
+            if (!value) {
+                allSelected = false;
+                break;
+            }
+        }
+        boolean target = !allSelected;
+        for (int i = 0; i < imagePickerSelected.size(); i++) {
+            imagePickerSelected.set(i, target);
+            if (i < imagePickerChecks.size()) {
+                imagePickerChecks.get(i).setChecked(target);
+            }
+        }
+        updateImagePickerSelection();
     }
 
     private void loadImagePickerThumbnails() {
@@ -826,6 +955,7 @@ private final List<ImageView> imagePickerViews = new ArrayList<>();
         }
         imagePickerTrack.removeAllViews();
         imagePickerViews.clear();
+        imagePickerChecks.clear();
         imagePickerSelected.clear();
         imagePickerUrls.clear();
         imagePickerOverlay.setVisibility(View.GONE);
@@ -894,7 +1024,7 @@ private final List<ImageView> imagePickerViews = new ArrayList<>();
 
         long now = System.currentTimeMillis();
         if (url.equals(lastDownloadUrl) && now - lastDownloadAt < DUPLICATE_WINDOW_MS) {
-            tvEstado.setText("Estado: descarga ya iniciada");
+            tvEstado.setText(R.string.status_download_duplicate);
             return;
         }
 
@@ -936,7 +1066,10 @@ private final List<ImageView> imagePickerViews = new ArrayList<>();
             downloadsCount++;
             updateBadges();
             markHistoryPending();
-            tvEstado.setText("Estado: descargando " + fileName);
+            setLoading(false);
+            tvEstado.setText(R.string.status_download_started);
+            showStatusAction(R.string.action_view_downloads, () -> selectTab(TAB_DOWNLOADS));
+            Toast.makeText(this, R.string.status_download_started, Toast.LENGTH_SHORT).show();
         } catch (SecurityException | IllegalArgumentException e) {
             tvEstado.setText("Estado: no se pudo iniciar la descarga (" + e.getMessage() + ")");
         }
@@ -1105,6 +1238,118 @@ private final List<ImageView> imagePickerViews = new ArrayList<>();
         super.onNewIntent(intent);
         setIntent(intent);
         checkUpdatesOnOpen(intent);
+        handleShareIntent(intent);
+    }
+
+    private void updatePasteClearButton() {
+        if (btnPasteOrClear == null) {
+            return;
+        }
+        boolean hasText = editUrl.getText().length() > 0;
+        btnPasteOrClear.setText(hasText ? R.string.action_clear : R.string.action_paste);
+    }
+
+    private void setLoading(boolean loading) {
+        if (progressBar != null) {
+            progressBar.setVisibility(loading ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void showStatusAction(int labelRes, Runnable action) {
+        if (tvStatusAction == null) {
+            return;
+        }
+        tvStatusAction.setText(labelRes);
+        tvStatusAction.setOnClickListener(v -> action.run());
+        tvStatusAction.setVisibility(View.VISIBLE);
+    }
+
+    private void clearStatusAction() {
+        if (tvStatusAction != null) {
+            tvStatusAction.setVisibility(View.GONE);
+            tvStatusAction.setOnClickListener(null);
+        }
+    }
+
+    private String extractFirstUrl(String text) {
+        if (text == null) {
+            return "";
+        }
+        java.util.regex.Matcher matcher = FIRST_URL_PATTERN.matcher(text);
+        if (!matcher.find()) {
+            return text.trim();
+        }
+        String candidate = matcher.group();
+        while (candidate.endsWith(".") || candidate.endsWith(",")
+                || candidate.endsWith(";") || candidate.endsWith(")")) {
+            candidate = candidate.substring(0, candidate.length() - 1);
+        }
+        return candidate;
+    }
+
+    private String readClipboardText() {
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (clipboard == null || !clipboard.hasPrimaryClip()) {
+            return "";
+        }
+        ClipData clip = clipboard.getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) {
+            return "";
+        }
+        CharSequence text = clip.getItemAt(0).coerceToText(this);
+        return text == null ? "" : text.toString().trim();
+    }
+
+    private void pasteFromClipboard() {
+        String raw = readClipboardText();
+        String url = extractFirstUrl(raw);
+        if (url.isEmpty()) {
+            tvEstado.setText(R.string.status_clipboard_empty);
+            return;
+        }
+        editUrl.setText(url);
+        editUrl.setSelection(url.length());
+        chipClipboard.setVisibility(View.GONE);
+        clearStatusAction();
+    }
+
+    private void checkClipboardSuggestion() {
+        if (chipClipboard == null) {
+            return;
+        }
+        String candidate = extractFirstUrl(readClipboardText());
+        String current = editUrl.getText().toString().trim();
+        if (isSupportedUrl(candidate) && !candidate.equals(current)) {
+            detectedClipboardUrl = candidate;
+            chipClipboard.setVisibility(View.VISIBLE);
+        } else {
+            detectedClipboardUrl = null;
+            chipClipboard.setVisibility(View.GONE);
+        }
+    }
+
+    private void handleShareIntent(Intent intent) {
+        if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) {
+            return;
+        }
+        if (!"text/plain".equals(intent.getType())) {
+            return;
+        }
+        String sharedText = intent.getStringExtra(Intent.EXTRA_TEXT);
+        if (sharedText == null || sharedText.trim().isEmpty()) {
+            return;
+        }
+        selectTab(TAB_HOME);
+        String url = extractFirstUrl(sharedText);
+        if (!isSupportedUrl(url)) {
+            tvEstado.setText(R.string.status_shared_unsupported);
+            return;
+        }
+        editUrl.setText(url);
+        editUrl.setSelection(url.length());
+        chipClipboard.setVisibility(View.GONE);
+        intent.removeExtra(Intent.EXTRA_TEXT);
+        btnProcesar.performClick();
     }
 
     private void checkUpdatesOnOpen(Intent intent) {
@@ -1125,9 +1370,11 @@ private final List<ImageView> imagePickerViews = new ArrayList<>();
         UpdateChecker.checkForUpdate(this, new UpdateChecker.Callback() {
             @Override
             public void onUpdateFound(String tag, String apkUrl, long apkSize) {
-                runOnUiThread(() ->
-                        UpdateChecker.showUpdateNotification(
-                                MainActivity.this, tag, apkUrl));
+                runOnUiThread(() -> {
+                    UpdateChecker.showUpdateNotification(
+                            MainActivity.this, tag, apkUrl);
+                    showUpdateDialog(tag, false);
+                });
             }
 
             @Override
@@ -1141,6 +1388,64 @@ private final List<ImageView> imagePickerViews = new ArrayList<>();
                 // el chequeo se repite la proxima apertura.
             }
         });
+    }
+
+    private void checkUpdatesManually() {
+        actionCheckUpdates.setEnabled(false);
+        tvUpdateStatus.setText(R.string.update_checking);
+        tvUpdateStatus.setVisibility(View.VISIBLE);
+        UpdateChecker.checkForUpdate(this, new UpdateChecker.Callback() {
+            @Override
+            public void onUpdateFound(String tag, String apkUrl, long apkSize) {
+                runOnUiThread(() -> {
+                    actionCheckUpdates.setEnabled(true);
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    tvUpdateStatus.setVisibility(View.GONE);
+                    showUpdateDialog(tag, true);
+                });
+            }
+
+            @Override
+            public void onNoUpdate() {
+                runOnUiThread(() -> {
+                    actionCheckUpdates.setEnabled(true);
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    tvUpdateStatus.setText(R.string.update_up_to_date);
+                    tvUpdateStatus.setVisibility(View.VISIBLE);
+                });
+            }
+
+            @Override
+            public void onError(String message) {
+                runOnUiThread(() -> {
+                    actionCheckUpdates.setEnabled(true);
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    tvUpdateStatus.setText(R.string.update_check_error);
+                    tvUpdateStatus.setVisibility(View.VISIBLE);
+                });
+            }
+        });
+    }
+
+    private void showUpdateDialog(String versionTag, boolean force) {
+        if ((!force && updateDialogShown) || isFinishing() || isDestroyed()) {
+            return;
+        }
+        updateDialogShown = true;
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.update_dialog_title)
+                .setMessage(getString(R.string.update_dialog_message, versionTag))
+                .setPositiveButton(R.string.update_dialog_github, (dialog, which) ->
+                        UpdateChecker.openReleasesPage(
+                                MainActivity.this, UpdateChecker.RELEASES_PAGE_URL))
+                .setNegativeButton(R.string.update_dialog_later, null)
+                .show();
     }
 
     @Override
@@ -1179,6 +1484,9 @@ private final List<ImageView> imagePickerViews = new ArrayList<>();
         super.onResume();
         webView.onResume();
         webView.resumeTimers();
+        if (currentTab == TAB_HOME) {
+            checkClipboardSuggestion();
+        }
     }
 
     @Override
@@ -1189,6 +1497,10 @@ private final List<ImageView> imagePickerViews = new ArrayList<>();
 
     @Override
     public void onBackPressed() {
+        if (imagePickerOverlay != null && imagePickerOverlay.getVisibility() == View.VISIBLE) {
+            hideImagePicker();
+            return;
+        }
         if (currentTab != TAB_HOME) {
             selectTab(TAB_HOME);
             return;
